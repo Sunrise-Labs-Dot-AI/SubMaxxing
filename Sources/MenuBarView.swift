@@ -841,6 +841,14 @@ struct MenuBarView: View {
     // cost-line suppression and the rule engine's substitution logic.
     private static let hardLimitWindows: Set<String> = ["Claude Design"]
 
+    /// Shared tooltip explaining what the "API-equivalent" dollar figures mean,
+    /// so the number isn't mistaken for actual spend. The metric is a list-price
+    /// ceiling for the identical token stream — most of it is cached-context
+    /// reads you wouldn't necessarily re-run if you were paying per token, and
+    /// the API offers batch/caching discounts. On a subscription you pay the flat
+    /// fee regardless.
+    static let apiEquivalentCaveat = "What the identical usage would cost at API list prices — an upper bound, not what you actually spend. Most of it is cached-context reads you wouldn't necessarily re-run if metered, and the API has batch and caching discounts. On a subscription you pay the flat fee regardless."
+
     // MARK: - Recommendations (personal-fork addition)
 
     /// A small, actionable recommendation card surfaced in the usage panel
@@ -1346,9 +1354,11 @@ struct MenuBarView: View {
                         .font(.system(size: 10))
                         .foregroundColor(.secondary)
                     if let forecast = manager.monthlyForecast {
-                        Text("API-equivalent total: \(formatCost(forecast.projected)) (what you'd pay without subscription)")
+                        Text("API-equivalent total: \(formatCost(forecast.projected)) — list price of the same usage (an upper bound, not money spent)")
                             .font(.system(size: 10))
                             .foregroundColor(.secondary.opacity(0.7))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .help(Self.apiEquivalentCaveat)
                         if let breakdown = monthSpendBreakdown {
                             Text(breakdown)
                                 .font(.system(size: 10))
@@ -1381,10 +1391,11 @@ struct MenuBarView: View {
                             .font(.system(size: 12, weight: .semibold, design: .monospaced))
                             .foregroundColor(.blue)
                     }
-                    Text("Your actual bill = subscription + Extra usage. Set your subscription price in Settings for a real estimate.")
+                    Text("API-equivalent is a list-price upper bound, not actual spend. Your real bill = subscription + Extra usage. Set your subscription price in Settings for a real estimate.")
                         .font(.system(size: 9))
                         .foregroundColor(.secondary.opacity(0.7))
                         .fixedSize(horizontal: false, vertical: true)
+                        .help(Self.apiEquivalentCaveat)
                     if let breakdown = monthSpendBreakdown {
                         Text(breakdown)
                             .font(.system(size: 9))
@@ -1680,9 +1691,10 @@ struct MenuBarView: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 9))
                         .foregroundColor(.secondary.opacity(0.7))
-                    Text("API-equivalent cost — actual billing is your subscription")
+                    Text("API-equivalent list price — an upper bound, not money spent. Your bill is your subscription.")
                         .font(.system(size: 10))
                         .foregroundColor(.secondary.opacity(0.7))
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 2)
@@ -2030,12 +2042,14 @@ struct MenuBarView: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 9))
                         .foregroundColor(.secondary.opacity(0.7))
-                    Text("API-equivalent cost — actual billing is your subscription")
+                    Text("API-equivalent list price — an upper bound, not money spent. Your bill is your subscription.")
                         .font(.system(size: 10))
                         .foregroundColor(.secondary.opacity(0.7))
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 2)
+                .help(Self.apiEquivalentCaveat)
 
                 // Daily budget progress
                 if let budgetUtil = manager.budgetUtilization {
