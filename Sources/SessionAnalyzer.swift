@@ -150,6 +150,9 @@ private struct JSONLEntry: Decodable {
     let type: String?
     let timestamp: String?
     let message: JSONLMessage?
+    /// HTTP request id Claude Code records per assistant turn. Combined with
+    /// `message.id` it uniquely identifies a billed API response.
+    let requestId: String?
 }
 
 private struct JSONLMessage: Decodable {
@@ -157,6 +160,8 @@ private struct JSONLMessage: Decodable {
     let model: String?
     let usage: JSONLUsage?
     let content: JSONLContent?
+    /// Anthropic API response id (`msg_…`), unique per generated message.
+    let id: String?
 }
 
 /// Handles content as either a plain string or an array of content blocks
@@ -546,6 +551,19 @@ class SessionAnalyzer {
 
     /// Analyse tous les fichiers JSONL pour une période donnée
     /// Also collects recent session info (top N by modification date) to avoid a second pass.
+    /// Stable de-duplication key for a billed assistant message.
+    ///
+    /// Claude Code logs the same API response multiple times — streaming
+    /// partials within a file, and full-transcript copies when a session is
+    /// resumed into a new file. Summing every record double-counts cost (≈2.3×
+    /// on a heavy user). Keying on `message.id` (+ `requestId`) and keeping the
+    /// first occurrence matches `ccusage`'s dedup, so totals line up with it.
+    /// Returns nil when the id is missing (then the caller counts the record).
+    private static func dedupKey(_ entry: JSONLEntry) -> String? {
+        guard let id = entry.message?.id, !id.isEmpty else { return nil }
+        return "\(id):\(entry.requestId ?? "")"
+    }
+
     static func analyzeWithSessions(since: Date, until: Date = Date(), recentLimit: Int = 15) -> AnalysisResult {
         let fm = FileManager.default
         guard let projectDirs = try? fm.contentsOfDirectory(
@@ -560,6 +578,10 @@ class SessionAnalyzer {
         var projectAgg: [String: (name: String, cost: Double, messages: Int, sessions: Int)] = [:]
         var totalMessages = 0
         var sessionFiles = Set<String>()
+        // Global across all files: Claude Code logs the same billed response
+        // multiple times (streaming partials + session-resume transcript copies).
+        // Counting each once is what keeps this total a true API-equivalent.
+        var seenMessageKeys = Set<String>()
 
         // For recent sessions: collect all files with modDates, sorted later
         var allFileInfos: [(url: URL, modDate: Date, projectName: String)] = []
@@ -610,6 +632,12 @@ class SessionAnalyzer {
                     else { return }
 
                     guard timestamp >= since, timestamp <= until else { return }
+
+                    // Skip duplicate records (keep first), matching ccusage.
+                    if let key = dedupKey(entry) {
+                        if seenMessageKeys.contains(key) { return }
+                        seenMessageKeys.insert(key)
+                    }
 
                     let inputTokens = usage.inputTokens ?? 0
                     let outputTokens = usage.outputTokens ?? 0
@@ -701,6 +729,7 @@ class SessionAnalyzer {
             var cost: Double = 0
             var messageCount = 0
             var modelCounts: [String: Int] = [:]
+            var seenInFile = Set<String>()
 
             enumerateJSONLines(in: data) { lineData in
                 guard let entry = try? jsonDecoder.decode(JSONLEntry.self, from: lineData)
@@ -718,6 +747,10 @@ class SessionAnalyzer {
                    let message = entry.message,
                    let usage = message.usage,
                    let model = message.model, model != "<synthetic>" {
+                    if let key = dedupKey(entry) {
+                        if seenInFile.contains(key) { return }
+                        seenInFile.insert(key)
+                    }
                     if let ts = entry.timestamp, let date = parseISO(ts) {
                         if firstTimestamp == nil { firstTimestamp = date }
                         lastTimestamp = date
@@ -874,6 +907,7 @@ class SessionAnalyzer {
 
         var cost: Double = 0
         var messageCount = 0
+        var seenInFile = Set<String>()
 
         enumerateJSONLines(in: data) { lineData in
             guard let entry = try? jsonDecoder.decode(JSONLEntry.self, from: lineData),
@@ -882,6 +916,11 @@ class SessionAnalyzer {
                   let usage = message.usage,
                   let model = message.model, model != "<synthetic>"
             else { return }
+
+            if let key = dedupKey(entry) {
+                if seenInFile.contains(key) { return }
+                seenInFile.insert(key)
+            }
 
             let price = ModelPricing.price(for: model)
             cost += Double(usage.inputTokens ?? 0) * price.input
@@ -984,6 +1023,7 @@ extension SessionAnalyzer {
                 var sessionTopic = ""
                 var modelCounts: [String: Int] = [:]
                 var sessionHasMatchingDay = false
+                var seenInFile = Set<String>()
 
                 enumerateJSONLines(in: data) { lineData in
                     guard let entry = try? jsonDecoder.decode(JSONLEntry.self, from: lineData) else { return }
@@ -1013,6 +1053,11 @@ extension SessionAnalyzer {
                     // Check if this message falls within the target day
                     guard timestamp >= dayStart, timestamp < dayEnd else { return }
                     sessionHasMatchingDay = true
+
+                    if let key = dedupKey(entry) {
+                        if seenInFile.contains(key) { return }
+                        seenInFile.insert(key)
+                    }
 
                     let input = usage.inputTokens ?? 0
                     let output = usage.outputTokens ?? 0
@@ -1105,6 +1150,7 @@ extension SessionAnalyzer {
                 var lastUserText = ""
                 var sessionTopic = ""
                 var modelCounts: [String: Int] = [:]
+                var seenInFile = Set<String>()
 
                 enumerateJSONLines(in: data) { lineData in
                     guard let entry = try? jsonDecoder.decode(JSONLEntry.self, from: lineData) else { return }
@@ -1130,6 +1176,11 @@ extension SessionAnalyzer {
                     else { return }
 
                     guard timestamp >= startDate, timestamp <= endDate else { return }
+
+                    if let key = dedupKey(entry) {
+                        if seenInFile.contains(key) { return }
+                        seenInFile.insert(key)
+                    }
 
                     let input = usage.inputTokens ?? 0
                     let output = usage.outputTokens ?? 0
