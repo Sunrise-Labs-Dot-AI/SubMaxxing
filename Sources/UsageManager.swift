@@ -1222,6 +1222,7 @@ class UsageManager: ObservableObject {
     private var tokenHealthTimer: AnyCancellable?
     private var cancellables = Set<AnyCancellable>()
     private var isRefreshingToken = false
+    private var isProactivelyRefreshing = false // guards the background token-health refresh
     private var tokenRefreshQueue: [(Bool) -> Void] = [] // queued callbacks for concurrent refresh requests
     private var statsWorkItem: DispatchWorkItem?
     private var timelineWorkItem: DispatchWorkItem?
@@ -1370,6 +1371,13 @@ class UsageManager: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 self?.refresh()
             }
+        }
+
+        // Proactive token-health check shortly after launch. Delayed so the
+        // (async) keychain credential load has completed; guarded internally, so
+        // it no-ops unless the token is near expiry.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            self?.proactiveTokenRefreshIfNeeded()
         }
 
         refreshStats()
@@ -2199,24 +2207,39 @@ class UsageManager: ObservableObject {
 
     // MARK: - Proactive token health
 
-    /// Fires every 30 minutes. If the access token expires within the next hour,
-    /// silently self-refreshes via the OAuth refresh_token grant so the app
-    /// stays online without user intervention.
+    /// How close to expiry (seconds) the proactive refresh kicks in.
+    private static let proactiveRefreshWindow: TimeInterval = 10 * 60
+
+    /// Polls every 5 minutes. If the access token expires within
+    /// `proactiveRefreshWindow`, silently self-refreshes via the OAuth
+    /// refresh_token grant so the meter stays live with zero user interaction.
+    /// A 5-minute cadence (vs. the token's multi-hour life) reliably catches the
+    /// window even after sleep/wake drift.
     private func setupTokenHealthTimer() {
         tokenHealthTimer?.cancel()
-        tokenHealthTimer = Timer.publish(every: 30 * 60, on: .main, in: .common)
+        tokenHealthTimer = Timer.publish(every: 5 * 60, on: .main, in: .common)
             .autoconnect()
             .sink { [weak self] _ in
-                guard let self, self.isAuthenticated else { return }
-                guard let expiresAt = self.auth.tokenExpiresAt else { return }
-                let expiresDate = Date(timeIntervalSince1970: expiresAt / 1000)
-                let timeUntilExpiry = expiresDate.timeIntervalSinceNow
-                guard timeUntilExpiry < 3600 && !self.auth.tokenExpired else { return }
-                Log.info("Token health: expires in \(Int(timeUntilExpiry / 60))min — proactively refreshing")
-                self.auth.selfRefreshToken { success in
-                    Log.info("Proactive token refresh: \(success ? "succeeded" : "failed")")
-                }
+                self?.proactiveTokenRefreshIfNeeded()
             }
+    }
+
+    /// Refresh the access token now if it expires soon. Safe to call repeatedly
+    /// (re-entrancy and in-flight refreshes are guarded). The actual grant is
+    /// race-safe against the CLI (see `AuthManager.selfRefreshToken`).
+    func proactiveTokenRefreshIfNeeded() {
+        guard isAuthenticated, !isLoading, !isRefreshingToken, !isProactivelyRefreshing else { return }
+        guard let expiresAt = auth.tokenExpiresAt else { return }
+        let timeUntilExpiry = Date(timeIntervalSince1970: expiresAt / 1000).timeIntervalSinceNow
+        guard timeUntilExpiry < Self.proactiveRefreshWindow else { return }
+        isProactivelyRefreshing = true
+        Log.info("Token health: expires in \(Int(timeUntilExpiry / 60))min — proactively refreshing")
+        auth.selfRefreshToken { [weak self] success in
+            guard let self else { return }
+            self.isProactivelyRefreshing = false
+            Log.info("Proactive token refresh: \(success ? "succeeded" : "failed")")
+            if success { self.objectWillChange.send() }
+        }
     }
 
     // MARK: - Wake observer
@@ -2236,6 +2259,10 @@ class UsageManager: ObservableObject {
             self.setupCountdownTimer()
             self.setupAutoRefresh()
             self.setupActiveSessionDetection()
+            self.setupTokenHealthTimer()
+            // The token may have expired during sleep — proactively refresh it
+            // (race-safe; re-reads the CLI's canonical entry) before fetching.
+            self.proactiveTokenRefreshIfNeeded()
             // Refresh data
             self.refresh()
         }
