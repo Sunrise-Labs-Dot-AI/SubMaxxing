@@ -134,7 +134,12 @@ private struct OAuthUsageResponse: Decodable {
     let sevenDay: QuotaData?
     let sevenDaySonnet: QuotaData?
     let sevenDayOpus: QuotaData?
-    let sevenDayOmelette: QuotaData?   // Claude Design
+    /// Claude Design (Anthropic internal codename "omelette"). As of 2026-05-28
+    /// this is null for accounts where Design's limits were merged into the
+    /// unified Claude.ai / Claude Code pools (`fiveHour` + `sevenDay`). Field
+    /// retained for the staged rollout and any historical accounts that still
+    /// see a separate Design quota.
+    let sevenDayOmelette: QuotaData?
     let sevenDayCowork: QuotaData?
     let sevenDayOauthApps: QuotaData?
     let iguanaNecktie: QuotaData?

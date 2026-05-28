@@ -831,15 +831,15 @@ struct MenuBarView: View {
 
     // MARK: - Hard-limit quotas (personal-fork addition)
     //
-    // Some Anthropic quotas are hard caps that Extra usage explicitly does NOT
-    // cover. As of 2026-05-12 confirmed by user inspection: Claude Design is
-    // one of them — when you hit the Design 7d cap, you wait for the reset
-    // regardless of whether Extra usage is enabled.
-    //
-    // Add window names here as we identify more (Code Review, feature-specific
-    // additional rate limits, etc.). The set drives both the outage-strip's
-    // cost-line suppression and the rule engine's substitution logic.
-    private static let hardLimitWindows: Set<String> = ["Claude Design"]
+    // Placeholder for windows whose limit Extra usage does NOT cover, so the
+    // UI can flag them with distinct framing. As of 2026-05-28 the set is
+    // empty: Claude Design was the only known hard-cap window, and Anthropic
+    // merged its limits into the unified Claude.ai / Claude Code pools that
+    // same week (confirmed live on this account: `seven_day_omelette` returns
+    // null from the OAuth usage API). Plumbing (cost-line suppression below,
+    // `isHardLimit` in the forecast row) is retained so we can re-populate the
+    // set if a future feature ships with its own hard cap.
+    private static let hardLimitWindows: Set<String> = []
 
     /// Shared tooltip explaining what the "API-equivalent" dollar figures mean,
     /// so the number isn't mistaken for actual spend. The metric is a list-price
@@ -871,7 +871,6 @@ struct MenuBarView: View {
         // Pull outages once for the rules below.
         let sessionOutage = manager.allOutageForecasts.first(where: { $0.window == "Session" })
         let weeklyOutage  = manager.allOutageForecasts.first(where: { $0.window == "Weekly" })
-        let designOutage  = manager.allOutageForecasts.first(where: { $0.window == "Claude Design" })
 
         // Rule 1 — Weekly wall coming: defer non-urgent work
         if let outage = weeklyOutage {
@@ -893,17 +892,11 @@ struct MenuBarView: View {
             ))
         }
 
-        // Rule 3 — Claude Design hard-limit wall: distinct framing (no Extra
-        // usage option, no substitute via Codex/Sonnet — it's a separate
-        // surface with its own cap).
-        if let outage = designOutage {
-            recs.append(UsageRecommendation(
-                icon: "paintbrush.fill",
-                title: "Claude Design is approaching its hard limit",
-                body: "Design 7d window will exhaust \(formatAbsoluteTime(outage.hitAt)) and stays offline until \(formatAbsoluteTime(outage.resumesAt)). Extra usage does NOT cover Design — batch any remaining design work before then.",
-                tint: .purple
-            ))
-        }
+        // (Former Rule 3 — "Claude Design hard-limit wall" — removed 2026-05-28.
+        // Anthropic merged Claude Design's limits into the shared Claude.ai /
+        // Claude Code pool that week, so Design no longer has its own quota and
+        // the rule could never fire. Session + Weekly outage handling (Rules 1-2)
+        // now cover Design usage too, since it flows through the unified windows.)
 
         // Rule 4 — Opus dominating weekly spend. Uses real per-model $ from
         // SessionAnalyzer's aggregatedModels (JSONL-derived API-equivalent cost)
