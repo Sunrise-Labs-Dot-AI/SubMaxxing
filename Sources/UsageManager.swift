@@ -1702,17 +1702,37 @@ class UsageManager: ObservableObject {
         session.start(executablePath: shell, args: ["-ilc", "\(claudeInvocation) auth login"])
         Log.info("Embedded terminal started via interactive login shell — polling Keychain every 5s")
 
-        // The CLI prints the OAuth authorize URL and tries to open a browser,
-        // but that browser-launch doesn't reliably fire from an embedded PTY.
-        // Watch the output for the URL and open it natively (once) so the
-        // user doesn't have to copy-paste it.
+        // The CLI prints the OAuth authorize URL and (in recent versions) opens
+        // it in the browser itself via Node's `open` package — that wasn't
+        // reliable from an embedded PTY in older versions, which is why we
+        // added the native open below as a fallback. With recent CLI versions
+        // both fire and the user gets *two* Chrome tabs, only one of which
+        // completes the consent flow cleanly. Wait briefly after detecting the
+        // URL; if the PTY output shows the CLI handled (or is about to handle)
+        // the browser launch, skip ours. Otherwise fall back to NSWorkspace so
+        // users on CLI versions that don't auto-open still get a one-click flow.
         reconnectURLObserver = session.$output
             .compactMap { Self.extractAuthorizeURL(from: $0) }
             .first()
             .receive(on: DispatchQueue.main)
             .sink { url in
-                Log.info("Auto-reconnect: opening OAuth URL natively via NSWorkspace")
-                NSWorkspace.shared.open(url)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    let out = session.output
+                    let cliHandlingBrowser = [
+                        "Opening browser",
+                        "Opening in browser",
+                        "Opening login",
+                        "open the following URL",
+                        "Press Enter to open",
+                        "Press enter to open",
+                    ].contains { out.contains($0) }
+                    if cliHandlingBrowser {
+                        Log.info("Auto-reconnect: CLI is handling browser launch — skipping native open")
+                    } else {
+                        Log.info("Auto-reconnect: CLI did not auto-open; opening OAuth URL natively via NSWorkspace")
+                        NSWorkspace.shared.open(url)
+                    }
+                }
             }
 
         startReconnectPolling()
