@@ -1212,6 +1212,15 @@ struct MenuBarView: View {
                                     .foregroundColor(.secondary)
                                 Text(quota.label)
                                     .font(.system(size: 12, weight: .medium))
+                                if quota.isActive {
+                                    Text("ACTIVE")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 1)
+                                        .background(quota.level.color)
+                                        .clipShape(Capsule())
+                                }
                             }
                             Spacer()
                             Text(formatUtilization(quota.utilization))
@@ -1219,7 +1228,7 @@ struct MenuBarView: View {
                                 .foregroundColor(quota.level.color)
                         }
                         .accessibilityElement(children: .combine)
-                        .accessibilityLabel("\(quota.label), \(Int(quota.utilization)) percent used")
+                        .accessibilityLabel("\(quota.label), \(Int(quota.utilization)) percent used\(quota.isActive ? ", currently active limit" : "")")
 
                         // Progress bar
                         GeometryReader { geo in

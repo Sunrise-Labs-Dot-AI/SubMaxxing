@@ -123,6 +123,7 @@ struct UsageQuota: Identifiable {
     let icon: String
     let utilization: Double      // 0-100
     let resetsAt: Date?
+    var isActive: Bool = false   // API's is_active: the binding constraint right now
 
     var level: UsageLevel { UsageLevel(utilization: utilization) }
 }
@@ -144,12 +145,17 @@ private struct OAuthUsageResponse: Decodable {
     let sevenDayOauthApps: QuotaData?
     let iguanaNecktie: QuotaData?
     let omelettPromotional: QuotaData?
+    let tangelo: QuotaData?
+    let cinderCove: QuotaData?
     let extraUsage: ExtraUsageData?
     /// Plan identifier returned by Anthropic. Personal-fork addition —
     /// drives auto-inferred subscription pricing in `inferredAnthropicPlan`.
     /// Observed values include "pro", "max_5x", "max_20x". Treated as
     /// opaque; mapping done in code.
     let planType: String?
+    /// Normalized quota list returned alongside the flat fields. Contains
+    /// is_active to identify the currently binding constraint.
+    let limits: [APILimit]?
 
     enum CodingKeys: String, CodingKey {
         case fiveHour = "five_hour"
@@ -161,8 +167,11 @@ private struct OAuthUsageResponse: Decodable {
         case sevenDayOauthApps = "seven_day_oauth_apps"
         case iguanaNecktie = "iguana_necktie"
         case omelettPromotional = "omelette_promotional"
+        case tangelo
+        case cinderCove = "cinder_cove"
         case extraUsage = "extra_usage"
         case planType = "plan_type"
+        case limits
     }
 }
 
@@ -267,6 +276,24 @@ struct ExtraUsageData: Decodable {
     var limitFormatted: String {
         guard let cents = monthlyLimit else { return "Unlimited" }
         return String(format: "$%.2f", cents / 100.0)
+    }
+}
+
+/// One entry from the API's `limits` array — the authoritative, normalized
+/// view of each quota window. The `isActive` flag identifies the binding
+/// constraint Claude.ai is currently enforcing.
+struct APILimit: Decodable {
+    let kind: String
+    let group: String
+    let percent: Double
+    let severity: String?
+    let resetsAt: String?
+    let isActive: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case kind, group, percent, severity
+        case resetsAt = "resets_at"
+        case isActive = "is_active"
     }
 }
 
@@ -546,7 +573,9 @@ class UsageManager: ObservableObject {
     // MARK: - Propriétés calculées
 
     var primaryQuota: UsageQuota? {
-        quotas.first(where: { $0.label.contains("Session") }) ?? quotas.first
+        // Prefer whichever quota the API flags as the binding constraint.
+        if let active = quotas.first(where: { $0.isActive }) { return active }
+        return quotas.first(where: { $0.label.contains("Session") }) ?? quotas.first
     }
 
     /// The quota with the highest utilization (worst state)
@@ -2122,6 +2151,8 @@ class UsageManager: ObservableObject {
             (response.sevenDayOauthApps, "OAuth Apps (7d)",     "app.connected.to.app.below.fill"),
             (response.iguanaNecktie,     "Extended (7d)",       "sparkles"),
             (response.omelettPromotional,"Design Promo (7d)",   "gift.fill"),
+            (response.tangelo,           "Tangelo (7d)",        "bolt.horizontal.fill"),
+            (response.cinderCove,        "Cinder Cove (7d)",    "flame.fill"),
         ]
 
         quotas = quotaDefs.compactMap { def in
@@ -2133,8 +2164,28 @@ class UsageManager: ObservableObject {
                 resetsAt: q.resetsAt.flatMap(Formatters.parseISO)
             )
         }
+
+        // Merge is_active from the richer `limits` array. The active group
+        // identifies the binding constraint Claude.ai is currently enforcing,
+        // so primaryQuota (and the menu bar) can surface the right number.
+        if let limits = response.limits {
+            let activeGroups = Set(limits.filter(\.isActive).map(\.group))
+            quotas = quotas.map { quota in
+                var q = quota
+                q.isActive = activeGroups.contains { group in
+                    switch group {
+                    case "session": return quota.label.contains("Session")
+                    case "weekly":  return quota.label.contains("Weekly") || quota.label.hasSuffix("(7d)")
+                    default:        return quota.label.lowercased().contains(group.lowercased())
+                    }
+                }
+                return q
+            }
+        }
+
         extraUsage = response.extraUsage
-        Log.info("Parsed \(quotas.count) quotas, extraUsage=\(response.extraUsage != nil)")
+        let activeLabel = quotas.first(where: { $0.isActive })?.label ?? "none"
+        Log.info("Parsed \(quotas.count) quotas, active=\(activeLabel), extraUsage=\(response.extraUsage != nil)")
     }
 
     // MARK: - Countdown
