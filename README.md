@@ -125,8 +125,9 @@ Codex analytics parse local transcript files under:
 
 The parser reads `token_count` events, uses `payload.info.last_token_usage`, accounts for cached input tokens separately, derives project names from working directories, and prices usage with OpenAI API-equivalent model rates. Unknown Codex models fall back to GPT-5 pricing and log a warning.
 
-## What's New in v2.24.0
+## What's New in v2.24.1
 
+- The release DMG now contains a fully sealed ad hoc signature that macOS and Homebrew can verify.
 - ChatGPT quota windows now use the canonical Codex duration mapping and clearly display percent used.
 - Fable and Claude Extra Usage are included in quota cards, projections, rings, alerts, and menu bar status where data is available.
 - Claude authentication, active-quota selection, and JSONL cost deduplication are more reliable.

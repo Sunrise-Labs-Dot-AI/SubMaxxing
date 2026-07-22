@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.24.1] - 2026-07-22
+
+### Fixed
+- **Release integrity**: fully ad hoc signs the app and embedded widget after the unsigned CI build, sealing bundle resources so macOS and Homebrew can verify the downloaded application.
+
 ## [2.24.0] - 2026-07-22
 
 ### Added

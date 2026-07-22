@@ -43,6 +43,16 @@ jobs:
           APP_PATH="build/Build/Products/Release/SubMaxxing.app"
           DMG_NAME="SubMaxxing.dmg"
 
+          # The linker adds executable-only ad hoc signatures when Xcode signing
+          # is disabled. Replace them with bundle signatures that seal resources
+          # and the embedded widget before packaging.
+          codesign --force --sign - --timestamp=none \
+            "$APP_PATH/Contents/PlugIns/SubMaxxingWidget.appex"
+          codesign --force --sign - --timestamp=none \
+            --entitlements Sources/SubMaxxing.entitlements \
+            "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+
           # Create a temporary directory for the DMG contents
           mkdir -p dmg-contents
           cp -R "$APP_PATH" dmg-contents/
