@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.24.0] - 2026-07-22
+
+### Added
+- **Fable support**: detects dedicated Fable quota fields and API limit groups, adds Fable pricing and model labels, and provides a conservative promotion fallback when Anthropic does not return a dedicated quota.
+- **Extra Usage progress**: shows monthly Extra Usage as a percentage, progress bar, menu bar value, activity ring option, and notification source.
+
+### Changed
+- **Canonical Codex quota mapping**: labels ChatGPT quota windows from `limit_window_seconds`, matching the canonical Codex measurement instead of assuming that `primary_window` is always a 5-hour session and `secondary_window` is always weekly.
+- **Complete Codex limits**: displays both windows for main, model-specific, and code-review limits and explicitly labels OpenAI values as percent used.
+- **Peak hours**: updates the high-demand window to Monday through Friday, 5am to 11am Pacific.
+
+### Fixed
+- **Claude authentication**: reads the Claude CLI's canonical Keychain item, refreshes tokens proactively, avoids duplicate OAuth tabs, and keeps the embedded login terminal interactive.
+- **Claude quota selection**: honors the API's active limit group when choosing the menu bar's primary quota.
+- **Analytics totals**: deduplicates repeated JSONL records so API-equivalent costs are not overstated.
+
 ## [2.23.0] - 2026-05-20
 
 ### Added

@@ -21,8 +21,8 @@ It currently tracks:
 
 | Area | What you get |
 |---|---|
-| Claude usage | Session, weekly, Sonnet, Opus, and Claude Design quota windows from your existing Claude login |
-| Codex usage | Codex-side quota windows plus analytics parsed from `~/.codex/sessions/**/*.jsonl` |
+| Claude usage | Session, weekly, model-specific, Fable, and Extra Usage limits from your existing Claude login |
+| Codex usage | Canonically labeled ChatGPT quota windows plus analytics parsed from `~/.codex/sessions/**/*.jsonl` |
 | Analytics | Today, 7-day, and 30-day API-equivalent costs, messages, tokens, cache hits, models, projects, and trends |
 | Timeline | Claude session history with topic, duration, model, and cost estimates |
 | ROI | Claude session-to-git analysis for local project work |
@@ -51,9 +51,20 @@ The project remains MIT licensed. See [LICENSE](LICENSE).
 
 ## Quick Start
 
-### Install
+### Install with Homebrew
 
-The public release flow is still being cleaned up after the fork. For now, build from source:
+```bash
+brew tap Sunrise-Labs-Dot-AI/tap
+brew install --cask submaxxing
+```
+
+Or download `SubMaxxing.dmg` from the [latest GitHub release](https://github.com/Sunrise-Labs-Dot-AI/SubMaxxing/releases/latest), drag the app to Applications, and run:
+
+```bash
+xattr -cr /Applications/SubMaxxing.app
+```
+
+To build from source:
 
 ```bash
 git clone https://github.com/Sunrise-Labs-Dot-AI/SubMaxxing.git
@@ -69,7 +80,7 @@ make install
 For Claude quota data:
 
 ```bash
-claude login
+claude auth login
 ```
 
 For Codex analytics, no extra sign-in is required. SubMaxxing reads local Codex session transcripts from:
@@ -114,6 +125,14 @@ Codex analytics parse local transcript files under:
 
 The parser reads `token_count` events, uses `payload.info.last_token_usage`, accounts for cached input tokens separately, derives project names from working directories, and prices usage with OpenAI API-equivalent model rates. Unknown Codex models fall back to GPT-5 pricing and log a warning.
 
+## What's New in v2.24.0
+
+- ChatGPT quota windows now use the canonical Codex duration mapping and clearly display percent used.
+- Fable and Claude Extra Usage are included in quota cards, projections, rings, alerts, and menu bar status where data is available.
+- Claude authentication, active-quota selection, and JSONL cost deduplication are more reliable.
+
+See the full [changelog](CHANGELOG.md) for details.
+
 ## Development
 
 Common commands:
@@ -150,7 +169,6 @@ Widget/
 - The app is local-first and reads local session files for analytics.
 - API-equivalent cost estimates are designed for planning and comparison, not accounting.
 - No new runtime dependencies are required beyond Apple's frameworks.
-- Release metadata and distribution links are still being reconciled after the fork.
 
 ## License
 

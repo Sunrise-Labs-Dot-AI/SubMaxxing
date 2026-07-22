@@ -9,7 +9,7 @@
 //   ~/.claude/.credentials.json (auth)     ~/.codex/auth.json (auth)
 //   api.anthropic.com/api/oauth/usage      chatgpt.com/backend-api/wham/usage
 //   OAuthUsageResponse                     CodexRateLimitSnapshot list
-//   5h session + 7d windows + per-model    primary (5h) + secondary (7d) windows
+//   5h session + 7d windows + per-model    duration-labelled quota windows
 //
 // Response schema is mirrored from openai/codex's
 //   codex-rs/protocol/src/protocol.rs (RateLimitSnapshot, RateLimitWindow)
@@ -273,51 +273,7 @@ final class CodexUsageManager: ObservableObject {
         // user switches tiers.
         self.inferredOpenAIPlan = OpenAIPlanCatalog.plan(for: response.plan_type)
 
-        var built: [UsageQuota] = []
-
-        // Main rate_limit → "Session" + "Weekly" quotas
-        if let main = response.rate_limit {
-            if let p = main.primary_window {
-                built.append(UsageQuota(
-                    label: "Session (\(formatWindow(seconds: p.limit_window_seconds)))",
-                    icon: "bolt.fill",
-                    utilization: p.used_percent,
-                    resetsAt: p.reset_at.map { Date(timeIntervalSince1970: TimeInterval($0)) }
-                ))
-            }
-            if let s = main.secondary_window {
-                built.append(UsageQuota(
-                    label: "Weekly (\(formatWindow(seconds: s.limit_window_seconds)))",
-                    icon: "calendar",
-                    utilization: s.used_percent,
-                    resetsAt: s.reset_at.map { Date(timeIntervalSince1970: TimeInterval($0)) }
-                ))
-            }
-        }
-
-        // Feature-scoped limits (e.g., "GPT-5.3-Codex-Spark")
-        for extra in response.additional_rate_limits ?? [] {
-            guard let limit = extra.rate_limit,
-                  let name = extra.limit_name else { continue }
-            if let p = limit.primary_window {
-                built.append(UsageQuota(
-                    label: "\(name) (\(formatWindow(seconds: p.limit_window_seconds)))",
-                    icon: "sparkle",
-                    utilization: p.used_percent,
-                    resetsAt: p.reset_at.map { Date(timeIntervalSince1970: TimeInterval($0)) }
-                ))
-            }
-        }
-
-        // Code-review quota if present
-        if let cr = response.code_review_rate_limit, let p = cr.primary_window {
-            built.append(UsageQuota(
-                label: "Code Review (\(formatWindow(seconds: p.limit_window_seconds)))",
-                icon: "checkmark.shield",
-                utilization: p.used_percent,
-                resetsAt: p.reset_at.map { Date(timeIntervalSince1970: TimeInterval($0)) }
-            ))
-        }
+        let built = Self.usageQuotas(from: response)
 
         quotas = built
         if built.isEmpty {
@@ -327,8 +283,95 @@ final class CodexUsageManager: ObservableObject {
         }
     }
 
-    /// Format the `limit_window_seconds` integer into a compact label like "5h", "7d".
-    private func formatWindow(seconds: Int?) -> String {
+    /// OpenAI's `primary_window` and `secondary_window` fields describe position,
+    /// not duration. The canonical Codex client derives labels from
+    /// `limit_window_seconds`, so a weekly-only plan can legitimately return its
+    /// 7-day window in `primary_window`.
+    private static func usageQuotas(from response: CodexUsageResponse) -> [UsageQuota] {
+        let mainQuotas = response.rate_limit.map {
+            quotas(for: $0, scope: nil, icon: nil)
+        } ?? []
+
+        let additionalQuotas = (response.additional_rate_limits ?? []).flatMap { limit -> [UsageQuota] in
+            guard let rateLimit = limit.rate_limit else { return [] }
+            let scope = limit.limit_name ?? limit.metered_feature ?? "Additional"
+            return quotas(for: rateLimit, scope: scope, icon: "sparkle")
+        }
+
+        let codeReviewQuotas: [UsageQuota] = response.code_review_rate_limit.map {
+            quotas(for: $0, scope: "Code Review", icon: "checkmark.shield")
+        } ?? []
+
+        return mainQuotas + additionalQuotas + codeReviewQuotas
+    }
+
+    private static func quotas(
+        for limit: CodexRateLimit,
+        scope: String?,
+        icon: String?
+    ) -> [UsageQuota] {
+        [
+            (window: limit.primary_window, isSecondary: false),
+            (window: limit.secondary_window, isSecondary: true)
+        ].compactMap { entry in
+            entry.window.map {
+                quota(for: $0, scope: scope, icon: icon, isSecondary: entry.isSecondary)
+            }
+        }
+    }
+
+    private static func quota(
+        for window: CodexRateLimitWindow,
+        scope: String?,
+        icon: String?,
+        isSecondary: Bool
+    ) -> UsageQuota {
+        let windowLabel = labelForWindow(
+            seconds: window.limit_window_seconds,
+            isSecondary: isSecondary
+        )
+        return UsageQuota(
+            label: scope.map { "\($0) · \(windowLabel)" } ?? windowLabel,
+            icon: icon ?? iconForWindow(seconds: window.limit_window_seconds),
+            utilization: window.used_percent,
+            resetsAt: window.reset_at.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        )
+    }
+
+    /// Match the canonical Codex client's duration bands, including its 5%
+    /// tolerance for server-side rolling-window variations.
+    private static func labelForWindow(seconds: Int?, isSecondary: Bool) -> String {
+        let knownWindows: [(seconds: Int, label: String)] = [
+            (5 * 3600, "Session (5h)"),
+            (24 * 3600, "Daily (24h)"),
+            (7 * 24 * 3600, "Weekly (7d)"),
+            (30 * 24 * 3600, "Monthly (30d)"),
+            (365 * 24 * 3600, "Annual (365d)")
+        ]
+
+        if let seconds,
+           let known = knownWindows.first(where: { isApproximately(seconds, $0.seconds) }) {
+            return known.label
+        }
+
+        let role = isSecondary ? "Secondary usage" : "Usage"
+        return "\(role) (\(formatWindow(seconds: seconds)))"
+    }
+
+    private static func iconForWindow(seconds: Int?) -> String {
+        guard let seconds else { return "gauge.with.needle" }
+        if isApproximately(seconds, 5 * 3600) { return "bolt.fill" }
+        if isApproximately(seconds, 7 * 24 * 3600) { return "calendar" }
+        return "gauge.with.needle"
+    }
+
+    private static func isApproximately(_ value: Int, _ expected: Int) -> Bool {
+        let ratio = Double(value) / Double(expected)
+        return ratio >= 0.95 && ratio <= 1.05
+    }
+
+    /// Format `limit_window_seconds` into a compact fallback like "15m" or "3h".
+    private static func formatWindow(seconds: Int?) -> String {
         guard let s = seconds, s > 0 else { return "rolling" }
         let minutes = s / 60
         if minutes < 60 { return "\(minutes)m" }
