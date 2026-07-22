@@ -135,6 +135,13 @@ private struct OAuthUsageResponse: Decodable {
     let sevenDay: QuotaData?
     let sevenDaySonnet: QuotaData?
     let sevenDayOpus: QuotaData?
+    /// Claude Fable 5. Anthropic exposed Fable as a promotion-scoped slice of
+    /// weekly limits during the 2026 rollout; field names are defensive because
+    /// the OAuth usage endpoint is not publicly documented.
+    let sevenDayFable: QuotaData?
+    let sevenDayFable5: QuotaData?
+    let fable: QuotaData?
+    let fableFive: QuotaData?
     /// Claude Design (Anthropic internal codename "omelette"). As of 2026-05-28
     /// this is null for accounts where Design's limits were merged into the
     /// unified Claude.ai / Claude Code pools (`fiveHour` + `sevenDay`). Field
@@ -162,6 +169,10 @@ private struct OAuthUsageResponse: Decodable {
         case sevenDay = "seven_day"
         case sevenDaySonnet = "seven_day_sonnet"
         case sevenDayOpus = "seven_day_opus"
+        case sevenDayFable = "seven_day_fable"
+        case sevenDayFable5 = "seven_day_fable_5"
+        case fable
+        case fableFive = "fable_5"
         case sevenDayOmelette = "seven_day_omelette"
         case sevenDayCowork = "seven_day_cowork"
         case sevenDayOauthApps = "seven_day_oauth_apps"
@@ -277,6 +288,11 @@ struct ExtraUsageData: Decodable {
         guard let cents = monthlyLimit else { return "Unlimited" }
         return String(format: "$%.2f", cents / 100.0)
     }
+
+    var utilization: Double? {
+        guard let cents = usedCredits, let limit = monthlyLimit, limit > 0 else { return nil }
+        return min(cents / limit * 100, 100)
+    }
 }
 
 /// One entry from the API's `limits` array — the authoritative, normalized
@@ -329,6 +345,18 @@ class UsageManager: ObservableObject {
 
     /// Shared instance for AppIntents / Shortcuts access
     static var shared: UsageManager!
+    private static let fablePromoShareOfWeeklyLimit = 0.5
+    private static let fablePromoEndsAt: Date = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+        return calendar.date(from: DateComponents(
+            year: 2026,
+            month: 7,
+            day: 12,
+            hour: 23,
+            minute: 59
+        )) ?? .distantPast
+    }()
 
     // MARK: - Sub-managers
 
@@ -553,10 +581,29 @@ class UsageManager: ObservableObject {
         return UsageQuota(label: "Timer", icon: "timer", utilization: pct, resetsAt: resetDate)
     }
 
-    /// All selectable ring options: timer (if available) + live API quotas.
+    /// Synthesized quota for Extra Usage when enabled and a monthly limit is set.
+    var extraUsageQuota: UsageQuota? {
+        guard let extra = extraUsage,
+              extra.isEnabled,
+              let utilization = extra.utilization else { return nil }
+        return UsageQuota(
+            label: "Extra Usage",
+            icon: "dollarsign.circle.fill",
+            utilization: utilization,
+            resetsAt: nil
+        )
+    }
+
+    /// Token quotas plus Extra Usage, used consistently by alerts and status state.
+    var allNotifiableQuotas: [UsageQuota] {
+        quotas + (extraUsageQuota.map { [$0] } ?? [])
+    }
+
+    /// All selectable ring options: timer, live API quotas, and Extra Usage.
     var ringQuotaOptions: [UsageQuota] {
         var opts = quotas
         if let t = sessionTimerQuota { opts.insert(t, at: 0) }
+        if let e = extraUsageQuota { opts.append(e) }
         return opts
     }
 
@@ -575,12 +622,12 @@ class UsageManager: ObservableObject {
     var primaryQuota: UsageQuota? {
         // Prefer whichever quota the API flags as the binding constraint.
         if let active = quotas.first(where: { $0.isActive }) { return active }
-        return quotas.first(where: { $0.label.contains("Session") }) ?? quotas.first
+        return quotas.first(where: { $0.label.contains("Session") }) ?? quotas.first ?? extraUsageQuota
     }
 
-    /// The quota with the highest utilization (worst state)
+    /// The quota with the highest utilization (worst state), including Extra Usage.
     private var worstQuota: UsageQuota? {
-        quotas.max(by: { $0.utilization < $1.utilization })
+        allNotifiableQuotas.max(by: { $0.utilization < $1.utilization })
     }
 
     /// Best representation of the weekly quota: prefer the combined "Weekly (all models)",
@@ -592,6 +639,10 @@ class UsageManager: ObservableObject {
         return quotas
             .filter { $0.label.contains("7d") }
             .max(by: { $0.utilization < $1.utilization })
+    }
+
+    private var fableQuota: UsageQuota? {
+        quotas.first(where: { $0.label.localizedCaseInsensitiveContains("Fable") })
     }
 
     var menuBarTitle: String {
@@ -606,8 +657,10 @@ class UsageManager: ObservableObject {
             let timer = timeUntilReset == "—" ? "" : " · \(timeUntilReset)"
             return "\(Int(q.utilization))%\(timer)"
         case .allQuotas:
-            if quotas.isEmpty { return "—" }
-            return quotas.map { "\(Int($0.utilization))%" }.joined(separator: " | ")
+            let quotaParts = quotas.map { "\(Int($0.utilization))%" }
+            let extraUsageParts = extraUsageQuota.map { ["E \(Int($0.utilization))%"] } ?? []
+            let parts = quotaParts + extraUsageParts
+            return parts.isEmpty ? "—" : parts.joined(separator: " | ")
         case .sessionTimerAndWeek:
             guard let session = primaryQuota else { return "—" }
             let timer = timeUntilReset == "—" ? "" : " · \(timeUntilReset)"
@@ -655,10 +708,21 @@ class UsageManager: ObservableObject {
 
     // MARK: - Peak / Off-peak detection
 
-    /// Peak hours: weekdays 7am–5pm US Pacific (when most US users are active)
+    /// Peak hours: weekdays 5am–11am US Pacific, matching Anthropic's
+    /// published high-demand window for 5-hour session limits.
     private static let peakTimezone = TimeZone(identifier: "America/Los_Angeles")!
-    private static let peakStartHour = 7
-    private static let peakEndHour = 17
+    private static let peakStartHour = 5
+    private static let peakEndHour = 11
+
+    static var peakHoursDescription: String {
+        "Mon–Fri \(formatHour(peakStartHour))–\(formatHour(peakEndHour)) PT"
+    }
+
+    private static func formatHour(_ hour: Int) -> String {
+        let suffix = hour < 12 ? "am" : "pm"
+        let display = hour == 0 ? 12 : (hour <= 12 ? hour : hour - 12)
+        return "\(display)\(suffix)"
+    }
 
     var isPeakHours: Bool {
         let cal = Calendar.current
@@ -679,7 +743,7 @@ class UsageManager: ObservableObject {
         let now = Date()
 
         if isPeakHours {
-            // Currently peak → find when off-peak starts (5pm PT today)
+            // Currently peak → find when off-peak starts (11am PT today)
             var comps = pacificCal.dateComponents([.year, .month, .day], from: now)
             comps.hour = Self.peakEndHour
             comps.minute = 0
@@ -708,7 +772,7 @@ class UsageManager: ObservableObject {
                 } else if currentWeekday == 1 { // Sunday
                     daysUntilPeak = 1
                 } else {
-                    // Weekday after 5pm → next weekday morning
+                    // Weekday after 11am → next weekday morning
                     daysUntilPeak = currentWeekday == 6 ? 3 : 1 // Friday → Monday, else tomorrow
                 }
             }
@@ -800,6 +864,7 @@ class UsageManager: ObservableObject {
         let candidates: [(String, LimitProjection)] = [
             ("Session", sessionLimitProjection),
             ("Weekly", weeklyLimitProjection),
+            ("Fable", fableLimitProjection),
             ("Claude Design", designLimitProjection)
         ]
         let approaching = candidates.compactMap { name, proj -> (String, String, TimeInterval)? in
@@ -816,7 +881,7 @@ class UsageManager: ObservableObject {
     /// True when no window is approaching its limit AND at least one window
     /// computed `.safe` (i.e., we have data and the math says we're fine).
     var allWindowsSafe: Bool {
-        let projections = [sessionLimitProjection, weeklyLimitProjection, designLimitProjection]
+        let projections = [sessionLimitProjection, weeklyLimitProjection, fableLimitProjection, designLimitProjection]
         let anyApproaching = projections.contains {
             if case .approaching = $0 { return true }
             return false
@@ -856,6 +921,7 @@ class UsageManager: ObservableObject {
             ("Session",       sessionLimitProjection,
                               quotas.first(where: { $0.label.contains("Session") })),
             ("Weekly",        weeklyLimitProjection, weeklyQuota),
+            ("Fable",         fableLimitProjection, fableQuota),
             ("Claude Design", designLimitProjection,
                               quotas.first(where: { $0.label.contains("Claude Design") })),
         ]
@@ -1000,6 +1066,17 @@ class UsageManager: ObservableObject {
         )
     }
 
+    /// Fable is a premium model surfaced as its own weekly slice when Anthropic
+    /// returns it. Treat it like the other 7-day model-specific windows.
+    var fableLimitProjection: LimitProjection {
+        projectLimit(
+            for: fableQuota,
+            windowDuration: 7 * 24 * 3600,
+            minElapsed: 1800,
+            minUtilization: 2
+        )
+    }
+
     // Legacy String? accessors derived from the enum, kept for any reference elsewhere.
     var burnRatePrediction: String? {
         if case .approaching(let label, _) = sessionLimitProjection { return label }
@@ -1017,6 +1094,7 @@ class UsageManager: ObservableObject {
     var burnRateUnavailableReason: String? {
         if case .insufficientData = sessionLimitProjection,
            case .insufficientData = weeklyLimitProjection,
+           case .insufficientData = fableLimitProjection,
            case .insufficientData = designLimitProjection {
             return "Need a few minutes of active usage in the current window to project a limit."
         }
@@ -1459,6 +1537,7 @@ class UsageManager: ObservableObject {
                 self?.weekStats = week
                 self?.monthStats = month
                 self?.sessionHistory = result.recentSessions
+                self?.refreshSyntheticFableQuotaFromStats()
                 self?.isLoadingStats = false
                 self?.lastStatsRefresh = Date()
                 Log.info("Stats: today=$\(String(format: "%.2f", today.totalCost)) week=$\(String(format: "%.2f", week.totalCost)) month=$\(String(format: "%.2f", month.totalCost)) projects=\(month.byProject.count) sessions=\(result.recentSessions.count)")
@@ -2146,6 +2225,10 @@ class UsageManager: ObservableObject {
             (response.sevenDay,          "Weekly (all)",        "calendar"),
             (response.sevenDaySonnet,    "Sonnet (7d)",         "sparkle"),
             (response.sevenDayOpus,      "Opus (7d)",           "star.fill"),
+            (response.sevenDayFable,     "Fable (7d)",          "wand.and.stars"),
+            (response.sevenDayFable5,    "Fable (7d)",          "wand.and.stars"),
+            (response.fable,             "Fable (7d)",          "wand.and.stars"),
+            (response.fableFive,         "Fable (7d)",          "wand.and.stars"),
             (response.sevenDayOmelette,  "Claude Design (7d)",  "paintbrush.fill"),
             (response.sevenDayCowork,    "Cowork (7d)",         "person.2.fill"),
             (response.sevenDayOauthApps, "OAuth Apps (7d)",     "app.connected.to.app.below.fill"),
@@ -2155,7 +2238,7 @@ class UsageManager: ObservableObject {
             (response.cinderCove,        "Cinder Cove (7d)",    "flame.fill"),
         ]
 
-        quotas = quotaDefs.compactMap { def in
+        var builtQuotas: [UsageQuota] = quotaDefs.compactMap { def in
             guard let q = def.quota else { return nil }
             return UsageQuota(
                 label: def.label,
@@ -2164,6 +2247,15 @@ class UsageManager: ObservableObject {
                 resetsAt: q.resetsAt.flatMap(Formatters.parseISO)
             )
         }
+        builtQuotas = Self.deduplicatedQuotas(builtQuotas)
+
+        if !builtQuotas.contains(where: { $0.label.localizedCaseInsensitiveContains("Fable") }),
+           let fableFromLimits = response.limits?.compactMap(Self.fableQuota(from:)).first {
+            builtQuotas.append(fableFromLimits)
+        }
+        builtQuotas = appendSyntheticFableQuotaIfNeeded(to: builtQuotas)
+
+        quotas = builtQuotas
 
         // Merge is_active from the richer `limits` array. The active group
         // identifies the binding constraint Claude.ai is currently enforcing,
@@ -2173,10 +2265,15 @@ class UsageManager: ObservableObject {
             quotas = quotas.map { quota in
                 var q = quota
                 q.isActive = activeGroups.contains { group in
+                    let normalizedGroup = group.lowercased().replacingOccurrences(of: "_", with: "-")
                     switch group {
                     case "session": return quota.label.contains("Session")
                     case "weekly":  return quota.label.contains("Weekly") || quota.label.hasSuffix("(7d)")
-                    default:        return quota.label.lowercased().contains(group.lowercased())
+                    default:
+                        if normalizedGroup.contains("fable") {
+                            return quota.label.localizedCaseInsensitiveContains("Fable")
+                        }
+                        return quota.label.lowercased().contains(group.lowercased())
                     }
                 }
                 return q
@@ -2186,6 +2283,81 @@ class UsageManager: ObservableObject {
         extraUsage = response.extraUsage
         let activeLabel = quotas.first(where: { $0.isActive })?.label ?? "none"
         Log.info("Parsed \(quotas.count) quotas, active=\(activeLabel), extraUsage=\(response.extraUsage != nil)")
+    }
+
+    private func appendSyntheticFableQuotaIfNeeded(to quotas: [UsageQuota]) -> [UsageQuota] {
+        guard !quotas.contains(where: { $0.label.localizedCaseInsensitiveContains("Fable") }),
+              let weekly = Self.weeklyQuota(in: quotas)
+        else { return quotas }
+
+        let synthetic = syntheticFablePromoQuota(fallingBackFrom: weekly)
+        guard Date() < Self.fablePromoEndsAt || synthetic.utilization > 0 else { return quotas }
+        return quotas + [synthetic]
+    }
+
+    private func refreshSyntheticFableQuotaFromStats() {
+        guard let index = quotas.firstIndex(where: { $0.label == "Fable (promo)" }),
+              let weekly = Self.weeklyQuota(in: quotas)
+        else { return }
+
+        quotas[index] = syntheticFablePromoQuota(fallingBackFrom: weekly)
+    }
+
+    private func syntheticFablePromoQuota(fallingBackFrom weekly: UsageQuota) -> UsageQuota {
+        UsageQuota(
+            label: "Fable (promo)",
+            icon: "wand.and.stars",
+            utilization: inferredFablePromoUtilization(fallingBackFrom: weekly),
+            resetsAt: weekly.resetsAt
+        )
+    }
+
+    private func inferredFablePromoUtilization(fallingBackFrom weekly: UsageQuota) -> Double {
+        let fableCost = weekStats.aggregatedModels.first {
+            $0.shortName.localizedCaseInsensitiveContains("Fable")
+        }?.cost ?? 0
+
+        guard fableCost > 0,
+              weekStats.totalCost > 0,
+              weekly.utilization > 0
+        else { return 0 }
+
+        let weeklyAllocation = weekStats.totalCost / (weekly.utilization / 100.0)
+        let fableAllocation = weeklyAllocation * Self.fablePromoShareOfWeeklyLimit
+        guard fableAllocation > 0 else { return 0 }
+
+        return min(max((fableCost / fableAllocation) * 100.0, 0), 100)
+    }
+
+    private static func weeklyQuota(in quotas: [UsageQuota]) -> UsageQuota? {
+        if let combined = quotas.first(where: { $0.label.contains("Weekly") }) {
+            return combined
+        }
+        return quotas
+            .filter { $0.label.contains("7d") }
+            .max(by: { $0.utilization < $1.utilization })
+    }
+
+    private static func deduplicatedQuotas(_ quotas: [UsageQuota]) -> [UsageQuota] {
+        quotas.reduce(into: [UsageQuota]()) { result, quota in
+            guard !result.contains(where: { $0.label == quota.label }) else { return }
+            result.append(quota)
+        }
+    }
+
+    private static func fableQuota(from limit: APILimit) -> UsageQuota? {
+        let searchable = [limit.group, limit.kind, limit.severity ?? ""]
+            .joined(separator: " ")
+            .lowercased()
+            .replacingOccurrences(of: "_", with: "-")
+        guard searchable.contains("fable") else { return nil }
+        return UsageQuota(
+            label: "Fable (7d)",
+            icon: "wand.and.stars",
+            utilization: limit.percent,
+            resetsAt: limit.resetsAt.flatMap(Formatters.parseISO),
+            isActive: limit.isActive
+        )
     }
 
     // MARK: - Countdown
@@ -2357,7 +2529,7 @@ class UsageManager: ObservableObject {
         let thresholds = Array(Set([customThreshold, Self.emergencyThreshold])).sorted()
 
         // Build pairs of (quota, threshold) that need action
-        let pairs = quotas.flatMap { quota in
+        let pairs = allNotifiableQuotas.flatMap { quota in
             thresholds.map { threshold in (quota: quota, threshold: threshold, key: "\(quota.label)-\(Int(threshold))") }
         }
 
@@ -2412,7 +2584,7 @@ class UsageManager: ObservableObject {
         var toRearm: [Int] = []
         for i in customAlertRules.indices {
             let rule = customAlertRules[i]
-            guard let quota = quotas.first(where: { $0.label == rule.quotaLabel }) else { continue }
+            guard let quota = allNotifiableQuotas.first(where: { $0.label == rule.quotaLabel }) else { continue }
             if quota.utilization >= rule.threshold && !rule.notified {
                 let content = UNMutableNotificationContent()
                 content.title = "SubMaxxing"

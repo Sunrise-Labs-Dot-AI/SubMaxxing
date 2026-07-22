@@ -558,12 +558,12 @@ struct MenuBarView: View {
                     HStack {
                         SHLabel("Custom Alerts")
                         Spacer()
-                        if !manager.quotas.isEmpty {
+                        if !manager.allNotifiableQuotas.isEmpty {
                             SHButton(label: "Add", icon: "plus", style: .ghost) {
                                 // Pick a quota that doesn't already have a rule at 80%
                                 let existing = Set(manager.customAlertRules.map { "\($0.quotaLabel)-\(Int($0.threshold))" })
-                                let available = manager.quotas.first(where: { !existing.contains("\($0.label)-80") })
-                                let quotaLabel = available?.label ?? manager.quotas.first?.label ?? "Session (5h)"
+                                let available = manager.allNotifiableQuotas.first(where: { !existing.contains("\($0.label)-80") })
+                                let quotaLabel = available?.label ?? manager.allNotifiableQuotas.first?.label ?? "Session (5h)"
                                 manager.customAlertRules.append(AlertRule(quotaLabel: quotaLabel, threshold: 80))
                             }
                         }
@@ -1285,7 +1285,7 @@ struct MenuBarView: View {
                             .fill((manager.isPeakHours ? Color.orange : Color.indigo).opacity(0.05))
                     )
             )
-            .help("Peak hours: Mon–Fri 7am–5pm PT (US Pacific)")
+            .help("Peak hours: \(UsageManager.peakHoursDescription) (US Pacific)")
 
             // Live session cost
             if manager.isSessionActive && manager.activeSessionCost > 0 {
@@ -1449,8 +1449,31 @@ struct MenuBarView: View {
                         Text("Extra usage")
                             .font(.system(size: 11, weight: .medium))
                         Spacer()
-                        SHBadge(text: extra.isEnabled ? "On" : "Off",
-                                color: extra.isEnabled ? .green : .secondary)
+                        if let utilization = extra.utilization {
+                            Text(formatUtilization(utilization))
+                                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                .foregroundColor(UsageLevel(utilization: utilization).color)
+                        } else {
+                            SHBadge(text: extra.isEnabled ? "On" : "Off",
+                                    color: extra.isEnabled ? .green : .secondary)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Extra usage\(extra.utilization.map { ", \(Int($0)) percent used" } ?? "")")
+
+                    if let utilization = extra.utilization {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(Theme.muted)
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(UsageLevel(utilization: utilization).color)
+                                    .frame(width: max(0, geo.size.width * CGFloat(utilization / 100)))
+                                    .animation(.easeOut(duration: 0.6), value: utilization)
+                            }
+                        }
+                        .frame(height: 6)
+                        .accessibilityHidden(true)
                     }
                     HStack {
                         Text("Spent this month")
@@ -1575,7 +1598,7 @@ struct MenuBarView: View {
                                         .font(.system(size: 12, weight: .medium))
                                 }
                                 Spacer()
-                                Text(formatUtilization(quota.utilization))
+                                Text("\(formatUtilization(quota.utilization)) used")
                                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                                     .foregroundColor(quota.level.color)
                             }
@@ -1599,6 +1622,9 @@ struct MenuBarView: View {
                             }
                         }
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(quota.label), \(Int(quota.utilization)) percent used")
+                    .help("OpenAI-reported quota consumed. Codex's percent left is 100% minus this value.")
                 }
 
                 // Bottom burn-rate trajectory block removed — replaced by
@@ -1951,6 +1977,12 @@ struct MenuBarView: View {
                     compact: true
                 )
                 BurnRateProjectionRow(
+                    label: "Fable",
+                    icon: "wand.and.stars",
+                    projection: manager.fableLimitProjection,
+                    compact: true
+                )
+                BurnRateProjectionRow(
                     label: "Claude Design",
                     icon: "paintbrush.fill",
                     projection: manager.designLimitProjection,
@@ -1991,7 +2023,7 @@ struct MenuBarView: View {
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundColor(.secondary)
             }
-            .help("Peak hours: Mon–Fri 7am–5pm PT")
+            .help("Peak hours: \(UsageManager.peakHoursDescription)")
 
             if let lastRefresh = manager.lastRefresh {
                 HStack {
@@ -4594,6 +4626,7 @@ struct MenuBarView: View {
 
     private func colorForModel(_ model: String) -> Color {
         let m = model.lowercased()
+        if m.contains("fable") { return .purple }
         if m.contains("opus") { return Theme.accent }
         if m.contains("sonnet") { return .blue }
         if m.contains("haiku") { return .green }

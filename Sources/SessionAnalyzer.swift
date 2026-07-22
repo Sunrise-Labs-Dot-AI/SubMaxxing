@@ -56,10 +56,14 @@ enum ModelPricing {
         let cacheRead: Double
     }
 
-    // Pricing as of March 2026 — covers Claude 4.x and 3.x families
-    // Uses ≤200K token pricing (standard). Model strings use contains() matching.
+    // Pricing as of July 2026 — covers Claude 5, 4.x, and 3.x families.
+    // Uses standard pricing. Model strings use contains() matching.
     static func price(for model: String) -> Price {
         let m = model.lowercased()
+        if m.contains("fable") || m.contains("mythos") {
+            return Price(input: 10.0 / 1_000_000, output: 50.0 / 1_000_000,
+                         cacheCreation: 12.50 / 1_000_000, cacheRead: 1.0 / 1_000_000)
+        }
         if m.contains("opus") {
             return Price(input: 5.0 / 1_000_000, output: 25.0 / 1_000_000,
                          cacheCreation: 6.25 / 1_000_000, cacheRead: 0.50 / 1_000_000)
@@ -1240,6 +1244,8 @@ extension SessionAnalyzer {
 extension ModelPricing {
     static func shortName(for model: String) -> String {
         let m = model.lowercased()
+        if m.contains("fable") { return "Fable" }
+        if m.contains("mythos") { return "Mythos" }
         if m.contains("opus") { return "Opus" }
         if m.contains("sonnet") { return "Sonnet" }
         if m.contains("haiku") { return "Haiku" }
