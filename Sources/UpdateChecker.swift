@@ -6,6 +6,13 @@ import AppKit
 
 class UpdateChecker: ObservableObject {
 
+    static let repositoryURL = URL(string: "https://github.com/Sunrise-Labs-Dot-AI/SubMaxxing")
+    static let issuesURL = URL(string: "https://github.com/Sunrise-Labs-Dot-AI/SubMaxxing/issues")
+
+    private static let latestReleaseURL = URL(
+        string: "https://api.github.com/repos/Sunrise-Labs-Dot-AI/SubMaxxing/releases/latest"
+    )
+
     @Published var updateAvailable = false
     @Published var latestVersion = ""
     @Published var downloadURL: URL?
@@ -15,7 +22,10 @@ class UpdateChecker: ObservableObject {
     ) as? String ?? "1.0.0"
 
     func check() {
-        guard let url = URL(string: "https://api.github.com/repos/Lcharvol/Claude-God/releases/latest") else { return }
+        guard let url = Self.latestReleaseURL else {
+            Log.error("Invalid SubMaxxing release URL")
+            return
+        }
 
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
