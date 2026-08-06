@@ -137,7 +137,7 @@ struct MenuBarView: View {
             loadingView
         } else if let error = manager.errorMessage {
             errorView(error)
-        } else if !manager.quotas.isEmpty {
+        } else if !manager.quotas.isEmpty || manager.extraUsage != nil {
             if manager.compactMode {
                 compactUsageView
             } else {
@@ -354,6 +354,17 @@ struct MenuBarView: View {
                                 manager.launchAutoReconnect()
                             }
                             .disabled(manager.isAutoReconnecting)
+                            if let error = manager.errorMessage, manager.terminalSession == nil {
+                                HStack(alignment: .top, spacing: 6) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(.orange)
+                                    Text(error)
+                                        .font(.system(size: 11))
+                                        .foregroundColor(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
                             if let session = manager.terminalSession {
                                 EmbeddedTerminalView(session: session)
                             }
@@ -687,7 +698,7 @@ struct MenuBarView: View {
                             .foregroundColor(.secondary)
                         Spacer()
                         SHButton(label: "GitHub", icon: "link", style: .outline) {
-                            if let url = URL(string: "https://github.com/Lcharvol/Claude-God") {
+                            if let url = UpdateChecker.repositoryURL {
                                 NSWorkspace.shared.open(url)
                             }
                         }
@@ -698,7 +709,7 @@ struct MenuBarView: View {
                             .foregroundColor(.secondary)
                         Spacer()
                         SHButton(label: "Report issue", icon: "exclamationmark.bubble", style: .ghost) {
-                            if let url = URL(string: "https://github.com/Lcharvol/Claude-God/issues") {
+                            if let url = UpdateChecker.issuesURL {
                                 NSWorkspace.shared.open(url)
                             }
                         }
@@ -1949,6 +1960,43 @@ struct MenuBarView: View {
                 .padding(.vertical, 3)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(quota.label), \(Int(quota.utilization)) percent used")
+            }
+
+            if let extra = manager.extraUsage {
+                HStack(spacing: 6) {
+                    Text("Extra usage")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.secondary)
+                    Spacer()
+
+                    if let utilization = extra.utilization {
+                        let level = UsageLevel(utilization: utilization)
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(Theme.muted)
+                                .frame(width: 44, height: 4)
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(level.color)
+                                .frame(width: 44 * CGFloat(min(utilization, 100) / 100), height: 4)
+                        }
+                        .accessibilityHidden(true)
+
+                        Text(formatUtilization(utilization))
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundColor(level.color)
+                            .frame(width: 38, alignment: .trailing)
+                    } else {
+                        SHBadge(
+                            text: extra.isEnabled ? "On" : "Off",
+                            color: extra.isEnabled ? .green : .secondary
+                        )
+                    }
+                }
+                .padding(.vertical, 3)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(
+                    "Extra usage\(extra.utilization.map { ", \(Int($0)) percent used" } ?? ", \(extra.isEnabled ? "on" : "off")")"
+                )
             }
 
             // Burn-rate block (session + weekly + fallback) — personal-fork additions.

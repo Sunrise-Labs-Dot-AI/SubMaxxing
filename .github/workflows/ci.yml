@@ -18,6 +18,21 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: Verify port behavior contracts
+        run: bash scripts/verify_port_contracts.sh
+
+      - name: Test
+        run: |
+          xcodebuild \
+            -project SubMaxxing.xcodeproj \
+            -scheme SubMaxxingTests \
+            -configuration Debug \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+
       - name: Build
         run: |
           xcodebuild \

@@ -1331,11 +1331,7 @@ class UsageManager: ObservableObject {
     /// opens it natively (the CLI's own browser-launch is unreliable from a
     /// spawned PTY). One-shot; cancelled in finishReconnect.
     private var reconnectURLObserver: AnyCancellable?
-    private var tokenHealthTimer: AnyCancellable?
     private var cancellables = Set<AnyCancellable>()
-    private var isRefreshingToken = false
-    private var isProactivelyRefreshing = false // guards the background token-health refresh
-    private var tokenRefreshQueue: [(Bool) -> Void] = [] // queued callbacks for concurrent refresh requests
     private var statsWorkItem: DispatchWorkItem?
     private var timelineWorkItem: DispatchWorkItem?
     private var roiWorkItem: DispatchWorkItem?
@@ -1471,7 +1467,6 @@ class UsageManager: ObservableObject {
         setupAutoRefresh()
         setupActiveSessionDetection()
         setupWakeObserver()
-        setupTokenHealthTimer()
         isGitAvailable = GitAnalyzer.isGitAvailable()
 
         if notificationsEnabled {
@@ -1485,16 +1480,8 @@ class UsageManager: ObservableObject {
             }
         }
 
-        // Proactive token-health check shortly after launch. Delayed so the
-        // (async) keychain credential load has completed; guarded internally, so
-        // it no-ops unless the token is near expiry.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
-            self?.proactiveTokenRefreshIfNeeded()
-        }
-
         refreshStats()
-        // Auto-update check disabled in this fork — we control update cadence via `git pull && make build`.
-        // checkForUpdates()
+        checkForUpdates()
     }
 
     // MARK: - Session stats (single-pass optimization)
@@ -1941,68 +1928,9 @@ class UsageManager: ObservableObject {
             return
         }
 
-        if auth.tokenNeedsRefresh && auth.refreshToken != nil {
-            isLoading = true
-            loadingStartedAt = Date()
-            errorMessage = nil
-            if isRefreshingToken {
-                // Already refreshing — queue this request to avoid duplicate token refreshes
-                tokenRefreshQueue.append { [weak self] success in
-                    guard let self else { return }
-                    if success { self.fetchUsage() }
-                    else { self.finishLoading(error: "Session expired — run `claude auth login`") }
-                }
-                return
-            }
-            isRefreshingToken = true
-            var didComplete = false
-            let timeout = DispatchWorkItem { [weak self] in
-                guard let self, !didComplete else { return }
-                didComplete = true
-                Log.warn("Token refresh timed out after 10s")
-                self.isRefreshingToken = false
-                let queued = self.tokenRefreshQueue
-                self.tokenRefreshQueue.removeAll()
-                self.finishLoading(error: "Session expired — run `claude auth login`")
-                for callback in queued { callback(false) }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: timeout)
-            auth.reloadCredentials { [weak self] success in
-                guard let self, !didComplete else { return }
-
-                if success && !self.auth.tokenExpired {
-                    // Got a fresh token from file or Keychain (e.g. Claude Code refreshed it)
-                    timeout.cancel()
-                    didComplete = true
-                    self.isRefreshingToken = false
-                    let queued = self.tokenRefreshQueue
-                    self.tokenRefreshQueue.removeAll()
-                    self.fetchUsage()
-                    for callback in queued { callback(true) }
-                } else {
-                    // Token still expired — attempt silent self-refresh via OAuth refresh_token grant
-                    Log.info("Reloaded credentials still expired — attempting silent self-refresh")
-                    self.auth.selfRefreshToken { [weak self] refreshed in
-                        guard let self else { return }
-                        timeout.cancel()
-                        guard !didComplete else { return }
-                        didComplete = true
-                        self.isRefreshingToken = false
-                        let queued = self.tokenRefreshQueue
-                        self.tokenRefreshQueue.removeAll()
-                        if refreshed {
-                            self.fetchUsage()
-                            for callback in queued { callback(true) }
-                        } else {
-                            self.finishLoading(error: "Session expired — run `claude auth login`")
-                            for callback in queued { callback(false) }
-                        }
-                    }
-                }
-            }
-            return
-        }
-
+        // Never consume Claude Code's single-use refresh token. If the access
+        // token is stale, fetchUsage reloads the freshest CLI-managed credential
+        // and otherwise asks the user to sign in again.
         isLoading = true
         loadingStartedAt = Date()
         errorMessage = nil
@@ -2121,8 +2049,8 @@ class UsageManager: ObservableObject {
                     self.updateWidgetData()
 
                 case 401, 403:
-                    if self.auth.refreshToken != nil && retryCount == 0 {
-                        Log.info("Got \(httpResponse.statusCode), attempting token refresh...")
+                    if retryCount == 0 {
+                        Log.info("Got \(httpResponse.statusCode), reloading CLI-managed credentials...")
                         self.auth.reloadCredentials { [weak self] success in
                             guard let self else { return }
                             if success {
@@ -2140,13 +2068,14 @@ class UsageManager: ObservableObject {
                     let retryAfterValue = retryAfterHeader.flatMap(Double.init) ?? -1
                     self.consecutive429Count += 1
 
-                    // Retry-After:0 likely means stale token — try refreshing once
-                    if retryAfterValue <= 0 && self.auth.refreshToken != nil && retryCount == 0 {
-                        Log.info("429 with Retry-After:\(Int(retryAfterValue)) — likely stale token, refreshing...")
+                    // Retry-After:0 can mean a stale token — reload once without
+                    // consuming the CLI's single-use refresh token.
+                    if retryAfterValue <= 0 && retryCount == 0 {
+                        Log.info("429 with Retry-After:\(Int(retryAfterValue)) — reloading CLI-managed credentials...")
                         self.auth.reloadCredentials { [weak self] success in
                             guard let self else { return }
                             if success {
-                                Log.info("Token refreshed, retrying fetch...")
+                                Log.info("Credentials reloaded, retrying fetch...")
                                 self.fetchUsage(retryCount: retryCount + 1)
                             } else {
                                 self.finishLoading(error: "Session expired — run `claude auth login`")
@@ -2453,43 +2382,6 @@ class UsageManager: ObservableObject {
         }
     }
 
-    // MARK: - Proactive token health
-
-    /// How close to expiry (seconds) the proactive refresh kicks in.
-    private static let proactiveRefreshWindow: TimeInterval = 10 * 60
-
-    /// Polls every 5 minutes. If the access token expires within
-    /// `proactiveRefreshWindow`, silently self-refreshes via the OAuth
-    /// refresh_token grant so the meter stays live with zero user interaction.
-    /// A 5-minute cadence (vs. the token's multi-hour life) reliably catches the
-    /// window even after sleep/wake drift.
-    private func setupTokenHealthTimer() {
-        tokenHealthTimer?.cancel()
-        tokenHealthTimer = Timer.publish(every: 5 * 60, on: .main, in: .common)
-            .autoconnect()
-            .sink { [weak self] _ in
-                self?.proactiveTokenRefreshIfNeeded()
-            }
-    }
-
-    /// Refresh the access token now if it expires soon. Safe to call repeatedly
-    /// (re-entrancy and in-flight refreshes are guarded). The actual grant is
-    /// race-safe against the CLI (see `AuthManager.selfRefreshToken`).
-    func proactiveTokenRefreshIfNeeded() {
-        guard isAuthenticated, !isLoading, !isRefreshingToken, !isProactivelyRefreshing else { return }
-        guard let expiresAt = auth.tokenExpiresAt else { return }
-        let timeUntilExpiry = Date(timeIntervalSince1970: expiresAt / 1000).timeIntervalSinceNow
-        guard timeUntilExpiry < Self.proactiveRefreshWindow else { return }
-        isProactivelyRefreshing = true
-        Log.info("Token health: expires in \(Int(timeUntilExpiry / 60))min — proactively refreshing")
-        auth.selfRefreshToken { [weak self] success in
-            guard let self else { return }
-            self.isProactivelyRefreshing = false
-            Log.info("Proactive token refresh: \(success ? "succeeded" : "failed")")
-            if success { self.objectWillChange.send() }
-        }
-    }
-
     // MARK: - Wake observer
 
     private func setupWakeObserver() {
@@ -2507,10 +2399,6 @@ class UsageManager: ObservableObject {
             self.setupCountdownTimer()
             self.setupAutoRefresh()
             self.setupActiveSessionDetection()
-            self.setupTokenHealthTimer()
-            // The token may have expired during sleep — proactively refresh it
-            // (race-safe; re-reads the CLI's canonical entry) before fetching.
-            self.proactiveTokenRefreshIfNeeded()
             // Refresh data
             self.refresh()
         }

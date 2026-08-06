@@ -20,6 +20,21 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: Verify port behavior contracts
+        run: bash scripts/verify_port_contracts.sh
+
+      - name: Test
+        run: |
+          xcodebuild \
+            -project SubMaxxing.xcodeproj \
+            -scheme SubMaxxingTests \
+            -configuration Debug \
+            -derivedDataPath test-build \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+
       - name: Verify Info.plist after xcodegen
         run: cat Sources/Info.plist
 
@@ -35,6 +50,8 @@ jobs:
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
             MARKETING_VERSION="$VERSION" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}"
 
@@ -53,6 +70,15 @@ jobs:
             "$APP_PATH"
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 
+          for binary in \
+            "$APP_PATH/Contents/MacOS/SubMaxxing" \
+            "$APP_PATH/Contents/PlugIns/SubMaxxingWidget.appex/Contents/MacOS/SubMaxxingWidget"
+          do
+            ARCHITECTURES="$(lipo -archs "$binary")"
+            [[ " $ARCHITECTURES " == *" arm64 "* ]]
+            [[ " $ARCHITECTURES " == *" x86_64 "* ]]
+          done
+
           # Create a temporary directory for the DMG contents
           mkdir -p dmg-contents
           cp -R "$APP_PATH" dmg-contents/
@@ -65,6 +91,30 @@ jobs:
             -ov \
             -format UDZO \
             "$DMG_NAME"
+
+      - name: Verify packaged DMG before publication
+        run: |
+          MOUNT_POINT="$(mktemp -d)"
+          hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT_POINT" SubMaxxing.dmg
+          trap 'hdiutil detach "$MOUNT_POINT" || true' EXIT
+
+          APP_PATH="$MOUNT_POINT/SubMaxxing.app"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+
+          for binary in \
+            "$APP_PATH/Contents/MacOS/SubMaxxing" \
+            "$APP_PATH/Contents/PlugIns/SubMaxxingWidget.appex/Contents/MacOS/SubMaxxingWidget"
+          do
+            ARCHITECTURES="$(lipo -archs "$binary")"
+            [[ " $ARCHITECTURES " == *" arm64 "* ]]
+            [[ " $ARCHITECTURES " == *" x86_64 "* ]]
+          done
+
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")" = "${GITHUB_REF_NAME#v}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/PlugIns/SubMaxxingWidget.appex/Contents/Info.plist")" = "${GITHUB_REF_NAME#v}"
+
+          hdiutil detach "$MOUNT_POINT"
+          trap - EXIT
 
       - name: Extract changelog for this version
         id: changelog

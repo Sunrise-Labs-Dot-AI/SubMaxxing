@@ -1,5 +1,18 @@
 # SubMaxxing — Development Guidelines
 
+<!-- SUNRISE-CONTRACT-POINTER -->
+## Sunrise operating contract (read first)
+
+**Operating contract.** This project follows the Sunrise operating contract. Read `~/Documents/sunrise-ai-os/AGENTS.md` and `~/Documents/sunrise-ai-os/docs/stack-tool-contracts.md` before acting; they govern memory and every connector tool.
+
+**Operating memory (one substrate, one write path).** Your durable operating memory about James and his work (facts, preferences, decisions, corrections that should follow him across tools and sessions) has exactly one home: the markdown substrate at `~/Documents/sunrise-ai-os/memory/`. Read it via `memory/INDEX.md`, then grep the relevant `memory/<domain>/` folder. Write it ONLY through `python3 scripts/memory_writer.py propose` then `commit --write` (full flags; `--behavior-changing --confirm "james: <reason>"` for preference/decision/lesson/routine/skill/goal). Never hand-edit, create, or delete files under `memory/` (it fails the `verify-faithful` check). Supersede on change via `--op supersede --supersedes-belief <id>`. For operating memory do not use any other system: no Engrams MCP (`memory_write`/`memory_search`/`memory_context`), no PA memory tools (`save_memory`/`search_memory`/`load_recent_context`), no Cowork auto-memory, no local `.auto-memory/`, no harness-injected `MEMORY.md`.
+
+**Carve-out:** if this project uses its own datastore as the application's data layer (its own database, or a dedicated Engrams/Lodis instance holding product entities, not James's operating memory), that is the product's architecture, out of scope for this rule. The rule governs operating memory about James, not a product's own data.
+
+**Outbound communications are draft-first.** iMessage, WhatsApp, email, and Slack-to-James all require a staged draft (or Brain-bot post for Slack-to-James) before any send. Never open Messages.app, never use `osascript`/AppleScript, never use desktop automation to send a message. Stage via the drafts MCP and let James fire it. Full per-surface contracts: `docs/stack-tool-contracts.md`.
+
+<!-- /SUNRISE-CONTRACT-POINTER -->
+
 ## Architecture
 
 - **Language**: Swift 5.9, SwiftUI, macOS 13+
@@ -91,8 +104,8 @@ When asked to release, follow these steps in order:
 3. **Build** to verify compilation: `xcodegen generate && xcodebuild -scheme SubMaxxing -configuration Debug build`.
 4. **Commit & push** to `main`.
 5. **Tag & push tag**: `git tag v{version} && git push origin v{version}`. GitHub Actions will build the `.dmg` automatically.
-6. **Wait for the release** to appear: `gh release view v{version} --repo Lcharvol/Claude-God`.
-7. **Download the DMG and compute SHA256**: `curl -sL https://github.com/Lcharvol/Claude-God/releases/download/v{version}/SubMaxxing.dmg -o /tmp/SubMaxxing.dmg && shasum -a 256 /tmp/SubMaxxing.dmg`.
+6. **Wait for the release** to appear: `gh release view v{version} --repo Sunrise-Labs-Dot-AI/SubMaxxing`.
+7. **Download the DMG and compute SHA256**: `curl -sL https://github.com/Sunrise-Labs-Dot-AI/SubMaxxing/releases/download/v{version}/SubMaxxing.dmg -o /tmp/SubMaxxing.dmg && shasum -a 256 /tmp/SubMaxxing.dmg`.
 8. **Update the Homebrew tap** at `/tmp/homebrew-tap/Casks/submaxxing.rb` — set the new `version` and `sha256`.
 9. **Commit & push the tap**: `cd /tmp/homebrew-tap && git add Casks/submaxxing.rb && git commit -m "Update submaxxing to v{version}" && git push origin main`.
 
@@ -104,7 +117,7 @@ When asked to release, follow these steps in order:
 Sources/
   SubMaxxingApp.swift    — Entry point, MenuBarExtra
   UsageManager.swift      — State management, API calls, timers
-  AuthManager.swift       — OAuth credentials, token refresh
+  AuthManager.swift       — OAuth credential loading and recovery
   SessionAnalyzer.swift   — JSONL parsing, cost calculation, timeline
   MenuBarView.swift       — All UI views and components
   HotkeyManager.swift     — Global ⌥⌘C hotkey (Carbon API)
@@ -119,5 +132,5 @@ Widget/
 ```bash
 xcodegen generate
 xcodebuild -scheme SubMaxxing -configuration Release build
-cp -R ~/Library/Developer/Xcode/DerivedData/SubMaxxing-*/Build/Products/Release/Claude\ God.app /Applications/
+cp -R ~/Library/Developer/Xcode/DerivedData/SubMaxxing-*/Build/Products/Release/SubMaxxing.app /Applications/
 ```

@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.24.4] - 2026-08-05
+
+### Fixed
+- **Claude sign-in stability**: stops consuming Claude Code's shared single-use refresh token and checks the canonical Keychain credential after an expired token or rejected request, preventing SubMaxxing from forcing CLI reauthentication.
+- **Credential recovery**: keeps the fast file-based startup path, then compares the file and Keychain expiries during recovery so a newer CLI-managed token wins.
+- **Extra Usage visibility**: renders Extra Usage-only accounts in both full and compact views and shows sign-in failures in Settings.
+- **Fork-owned updates**: restores automatic update checks and routes releases, GitHub, and issue reporting to Sunrise Labs' SubMaxxing repository.
+- **Release compatibility**: builds and verifies universal Apple silicon and Intel binaries for both the app and widget before publishing the DMG.
+
+### Changed
+- **Port verification**: adds automated credential-selection tests and source-contract checks for the ported authentication, Extra Usage, sign-in, and update behavior.
+
 ## [2.24.1] - 2026-07-22
 
 ### Fixed
