@@ -75,6 +75,7 @@ targets:
     sources:
       - path: Tests
       - path: Sources/AuthCredentialSelection.swift
+      - path: Sources/AuthStatePresentation.swift
     settings:
       base:
         SWIFT_VERSION: "5.9"

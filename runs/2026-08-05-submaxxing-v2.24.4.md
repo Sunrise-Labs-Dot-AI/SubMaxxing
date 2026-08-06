@@ -46,8 +46,8 @@ Ship the approved local SubMaxxing build without losing behavior from the upstre
 - [x] Debug build green
 - [x] Universal Release build green
 - [ ] First green checkpoint pushed
-- [ ] Independent code review complete
-- [ ] Review findings resolved and reverified
+- [x] Independent code review complete
+- [x] Review findings resolved and reverified
 - [ ] Pull request CI green
 - [ ] Pull request merged
 - [ ] GitHub release published
@@ -67,3 +67,8 @@ Release actions and verification results are appended here as the loop progresse
 - Universal Release app build passed.
 - App and widget binaries both contain `x86_64` and `arm64` slices.
 - App and widget plists both report marketing version `2.24.4` and build `41`.
+- Independent code review found one Settings-state warning for server-rejected credentials whose local expiry was still in the future. The finding was accepted, fixed, and reverified.
+- The Settings-state finding is resolved. Four isolated tests passed with zero failures, including server rejection before local expiry.
+- `actionlint` passed both GitHub workflows.
+- Final port contract check, Debug build, universal Release build, app/widget architecture checks, version checks, and `git diff --check` passed.
+- Existing compiler warnings remain unchanged in `MenuBarView`, `UsageManager`, and `HotkeyManager`; none are introduced by this release.

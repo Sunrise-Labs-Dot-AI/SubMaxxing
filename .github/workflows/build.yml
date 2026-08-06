@@ -96,7 +96,10 @@ jobs:
         run: |
           MOUNT_POINT="$(mktemp -d)"
           hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT_POINT" SubMaxxing.dmg
-          trap 'hdiutil detach "$MOUNT_POINT" || true' EXIT
+          cleanup_mount() {
+            hdiutil detach "$MOUNT_POINT" || true
+          }
+          trap cleanup_mount EXIT
 
           APP_PATH="$MOUNT_POINT/SubMaxxing.app"
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
@@ -125,7 +128,23 @@ jobs:
             BODY="See [CHANGELOG.md](https://github.com/Sunrise-Labs-Dot-AI/SubMaxxing/blob/main/CHANGELOG.md) for details."
           fi
           echo "$BODY" > /tmp/release-body.md
-          printf '\n---\n\n## Install\n\n**Homebrew (recommended)**\n```bash\nbrew tap Sunrise-Labs-Dot-AI/tap\nbrew install --cask submaxxing\n```\n\n**Manual**: download `SubMaxxing.dmg` below, drag to Applications, then run:\n```bash\nxattr -cr /Applications/SubMaxxing.app\n```\n' >> /tmp/release-body.md
+          cat >> /tmp/release-body.md <<'EOF'
+
+          ---
+
+          ## Install
+
+          **Homebrew (recommended)**
+          ```bash
+          brew tap Sunrise-Labs-Dot-AI/tap
+          brew install --cask submaxxing
+          ```
+
+          **Manual**: download `SubMaxxing.dmg` below, drag to Applications, then run:
+          ```bash
+          xattr -cr /Applications/SubMaxxing.app
+          ```
+          EOF
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

@@ -35,6 +35,16 @@ final class AuthManagerTests: XCTestCase {
         XCTAssertEqual(selected?.source, .keychain)
     }
 
+    func testRejectedUnexpiredCredentialDoesNotShowConnected() {
+        XCTAssertFalse(
+            AuthStatePresentation.showsConnected(
+                isAuthenticated: true,
+                isTokenExpired: false,
+                errorMessage: "Session expired"
+            )
+        )
+    }
+
     private func credential(token: String, expiresAt: Date) -> [String: Any] {
         [
             "accessToken": token,

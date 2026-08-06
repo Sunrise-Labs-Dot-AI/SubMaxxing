@@ -332,7 +332,11 @@ struct MenuBarView: View {
             SHCard {
                 VStack(alignment: .leading, spacing: 8) {
                     SHLabel("Authentication")
-                    if manager.isAuthenticated && !manager.auth.tokenExpired {
+                    if AuthStatePresentation.showsConnected(
+                        isAuthenticated: manager.isAuthenticated,
+                        isTokenExpired: manager.auth.tokenExpired,
+                        errorMessage: manager.errorMessage
+                    ) {
                         HStack(spacing: 8) {
                             SHBadge(text: "Connected", color: .green)
                             Spacer()
