@@ -45,10 +45,10 @@ Ship the approved local SubMaxxing build without losing behavior from the upstre
 - [x] Release notes and versions synchronized
 - [x] Debug build green
 - [x] Universal Release build green
-- [ ] First green checkpoint pushed
+- [x] First green checkpoint pushed
 - [x] Independent code review complete
 - [x] Review findings resolved and reverified
-- [ ] Pull request CI green
+- [x] Pull request CI green
 - [ ] Pull request merged
 - [ ] GitHub release published
 - [ ] Downloaded DMG signature and architectures verified
@@ -73,3 +73,4 @@ Release actions and verification results are appended here as the loop progresse
 - Final port contract check, Debug build, universal Release build, app/widget architecture checks, version checks, and `git diff --check` passed.
 - Existing compiler warnings remain unchanged in `MenuBarView`, `UsageManager`, and `HotkeyManager`; none are introduced by this release.
 - PR CI run `31068937121` failed before tests because the clean GitHub macOS image lacked `rg`. The contract script was made dependency-free with system `grep`; app code was unaffected.
+- PR #4 CI run `31068970909` passed in 1m20s on the clean GitHub macOS runner. The pull request was mergeable and clean with no comments or reviews pending.
