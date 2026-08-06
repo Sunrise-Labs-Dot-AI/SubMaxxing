@@ -72,3 +72,4 @@ Release actions and verification results are appended here as the loop progresse
 - `actionlint` passed both GitHub workflows.
 - Final port contract check, Debug build, universal Release build, app/widget architecture checks, version checks, and `git diff --check` passed.
 - Existing compiler warnings remain unchanged in `MenuBarView`, `UsageManager`, and `HotkeyManager`; none are introduced by this release.
+- PR CI run `31068937121` failed before tests because the clean GitHub macOS image lacked `rg`. The contract script was made dependency-free with system `grep`; app code was unaffected.
